@@ -29,24 +29,24 @@ def read_string (f):
     str_ = f.read(len_).decode('latin-1')
     return str_
 
-def read_attr (f):
-    id_, len_ = struct.unpack(">2I", f.read(8))
-    str_ = f.read(len_).decode('latin-1')
-    return {id_: str_}
-
 def read_attr_val (f):
     id_, len_ = struct.unpack(">2I", f.read(8))
     val = f.read(len_)
     return {id_: val}
 
+def read_attr_type (f):
+    id_, = struct.unpack(">I", f.read(4))
+    str_ = read_string (f)
+    return {id_: str_}
+
 def read_node_type (f):
     id_, = struct.unpack('>I', f.read(4))
-    name = read_string(f)
+    node_type = read_string(f)
     n_attr_count, = struct.unpack('>I', f.read(4))
-    n_attr = {}
+    n_attr_types = {}
     for _ in range(n_attr_count):
-        n_attr.update(read_attr(f))
-    return ({id_: {'name': name, 'attr': {x:False for x in list(n_attr.values())}}}, n_attr)
+        n_attr_types.update(read_attr_type(f))
+    return ({id_: {'node_type': node_type, 'attr': {x:False for x in list(n_attr_types.values())}}}, n_attr_types)
 
 def attr_decode (val, type_):
     if type_ in ['scale', 'up']:
@@ -85,13 +85,11 @@ def parse_pssg (f):
             node_type, n_attr = read_node_type(f)
             attr_types.update(n_attr)
             node_types.update(node_type)
-        base_offset = f.tell()
         #Nodes
-        f.seek(base_offset)
         nodes = []
         while f.tell() < (size + 8):
             node = read_node(f, node_types, attr_types)
-            if node['attr'] == {} or node['name'] in ['SHADERINPUT']: # Blocks with binary blobs
+            if node['attr'] == {} or node['node_type'] in ['SHADERINPUT']: # Blocks with binary blobs
                 f.seek(node['end'])
             nodes.append(node)
         # Assign parents
@@ -111,11 +109,11 @@ def obtain_hierarchy_list (f, nodes, omit_dds_nodes = True):
     # Recursive function to read all the nodes
     def read_skel_node (nodes, node):
         name = nodes[node]['attr']['id']
-        mtx_child = [i for i in nodes[node]['children'] if nodes[i]['name'] == 'TRANSFORM'][0]
+        mtx_child = [i for i in nodes[node]['children'] if nodes[i]['node_type'] == 'TRANSFORM'][0]
         f.seek(nodes[mtx_child]['start'] + 4)
         matrix = list(struct.unpack(">16f", f.read(64)))
         child_nodes = [i for i in nodes[node]['children']
-            if 'NODE' in nodes[i]['name']]
+            if 'NODE' in nodes[i]['node_type']]
         children = []
         for child in child_nodes:
             if 'dds-node' in nodes[child]['attr']['id'] and omit_dds_nodes == True:
@@ -133,7 +131,7 @@ def obtain_hierarchy_list (f, nodes, omit_dds_nodes = True):
                 child_id, node_list = create_hierarchy_list (child, node_list)
                 node_list[current_i]['children'].append(child_id)
         return current_i, node_list
-    root_node_libs = [i for i in range(len(nodes)) if nodes[i]['name'] == 'LIBRARY' and nodes[i]['attr']['type'] == 'NODE']
+    root_node_libs = [i for i in range(len(nodes)) if nodes[i]['node_type'] == 'LIBRARY' and nodes[i]['attr']['type'] == 'NODE']
     hierarchy_node_list = []
     if len(root_node_libs) > 0:
         root_node = nodes[root_node_libs[0]]['children'][0] # Support single root node for now
@@ -181,24 +179,24 @@ def obtain_meshes (f, nodes, omit_dds_nodes = True):
         fmt['elements'] = elements
         return(fmt)
     def obtain_mesh_data (mesh_name):
-        render_node_matches = [i for i in range(len(nodes)) if nodes[i]['name'] == 'RENDERDATASOURCE'
+        render_node_matches = [i for i in range(len(nodes)) if nodes[i]['node_type'] == 'RENDERDATASOURCE'
             and nodes[i]['attr']['id'] == mesh_name]
         if len(render_node_matches) > 0:
             base_node = render_node_matches[0]
             ib, vb, shell_fmt = [], [], []
             for node in nodes[base_node]['children']:
-                if nodes[node]['name'] == 'RENDERINDEXSOURCE':
+                if nodes[node]['node_type'] == 'RENDERINDEXSOURCE':
                     # Will tackle other types as we go
                     assert nodes[node]['attr']['primitive'] == 'triangles' and nodes[node]['attr']['format'] == 'ushort'
                     data_node = nodes[node]['children'][0]
                     f.seek(nodes[data_node]['start'] + 4)
                     ib = list(struct.unpack(">{}H".format(nodes[node]['attr']['count']),
                         f.read(nodes[node]['attr']['count'] * 2)))
-                elif nodes[node]['name'] == 'RENDERSTREAM':
-                    data_parent_node = [i for i in range(len(nodes)) if nodes[i]['name'] == 'DATABLOCK'
+                elif nodes[node]['node_type'] == 'RENDERSTREAM':
+                    data_parent_node = [i for i in range(len(nodes)) if nodes[i]['node_type'] == 'DATABLOCK'
                         and nodes[i]['attr']['id'] == nodes[node]['attr']['dataBlock'][1:]][0]
-                    data_type_node = [i for i in nodes[data_parent_node]['children'] if nodes[i]['name'] == 'DATABLOCKSTREAM'][0]
-                    data_block_node = [i for i in nodes[data_parent_node]['children'] if nodes[i]['name'] == 'DATABLOCKDATA'][0]
+                    data_type_node = [i for i in nodes[data_parent_node]['children'] if nodes[i]['node_type'] == 'DATABLOCKSTREAM'][0]
+                    data_block_node = [i for i in nodes[data_parent_node]['children'] if nodes[i]['node_type'] == 'DATABLOCKDATA'][0]
                     type_ = nodes[data_type_node]['attr']['renderType'].split('Skinnable')[-1]
                     shell_fmt.append(type_)
                     f.seek(nodes[data_block_node]['start'] + 4)
@@ -220,7 +218,7 @@ def obtain_meshes (f, nodes, omit_dds_nodes = True):
             fmt = make_fmt(shell_fmt)
             return({'ib': ib, 'vb': vb, 'fmt': fmt})
     def obtain_mesh_vgmap (root_mesh_node):
-        joint_nodes = [i for i in nodes[root_mesh_node]['children'] if nodes[i]['name'] == 'SKINJOINT']
+        joint_nodes = [i for i in nodes[root_mesh_node]['children'] if nodes[i]['node_type'] == 'SKINJOINT']
         return {nodes[joint_nodes[i]]['attr']['joint'][1:]:i for i in range(len(joint_nodes))}
     # Inverse Bind Matrices
     def obtain_mesh_ibms (f, nodes, root_mesh_node):
@@ -234,17 +232,17 @@ def obtain_meshes (f, nodes, omit_dds_nodes = True):
     def obtain_mesh_material_name (mesh_info_node):
         return nodes[mesh_info_node]['attr']['shader'][1:]
     meshes = []
-    mesh_node_matches = [i for i in range(len(nodes)) if nodes[i]['name'] in ['RENDERNODE','SKINNODE']]
+    mesh_node_matches = [i for i in range(len(nodes)) if nodes[i]['node_type'] in ['RENDERNODE','SKINNODE']]
     if len(mesh_node_matches) > 0:
         for root_mesh_node in mesh_node_matches:
             if 'dds-node' in nodes[root_mesh_node]['attr']['id'] and omit_dds_nodes == True:
                 continue
             mesh = {'name': nodes[root_mesh_node]['attr']['id']}
-            mesh_info_nodes = [i for i in nodes[root_mesh_node]['children'] if nodes[i]['name'] in ['RENDERSTREAMINSTANCE','MODIFIERNETWORKINSTANCE']]
+            mesh_info_nodes = [i for i in nodes[root_mesh_node]['children'] if nodes[i]['node_type'] in ['RENDERSTREAMINSTANCE','MODIFIERNETWORKINSTANCE']]
             if len(mesh_info_nodes) > 0:
                 mesh_name = nodes[mesh_info_nodes[0]]['attr']['indices'][1:]
                 mesh.update(obtain_mesh_data(mesh_name))
-                if nodes[root_mesh_node]['name'] == 'SKINNODE':
+                if nodes[root_mesh_node]['node_type'] == 'SKINNODE':
                     mesh['vgmap'] = obtain_mesh_vgmap(root_mesh_node)
                     mesh['ibms'] = obtain_mesh_ibms (f, nodes, root_mesh_node)
                 mesh['material'] = obtain_mesh_material_name(mesh_info_nodes[0])
@@ -257,13 +255,13 @@ def get_material_info (f, nodes, material_name):
     material_group_node = [i for i in range(len(nodes)) if 'id' in nodes[i]['attr']
         and nodes[i]['attr']['id'] == nodes[material_node]['attr']['shaderGroup'][1:]][0]
     texture_asgn_nodes = [i for i in nodes[material_group_node]['children']
-        if nodes[i]['name'] == 'SHADERINPUT' and nodes[i]['attr']['type'] == 'texture']
+        if nodes[i]['node_type'] == 'SHADERINPUT' and nodes[i]['attr']['type'] == 'texture']
     if len(texture_asgn_nodes) > 0:
         texture_name = nodes[texture_asgn_nodes[0]]['attr']['texture'][1:]
         tex_node = [i for i in range(len(nodes)) if 'id' in nodes[i]['attr']
             and nodes[i]['attr']['id'] == texture_name][0]
-        mat = {'name': material_name, 'texture': texture_name, 'wrapS': nodes[tex_node]['attr']['wrapS'],
-            'wrapT': nodes[tex_node]['attr']['wrapT'], 'wrapR': nodes[tex_node]['attr']['wrapR'],
+        mat = {'name': material_name, 'texture': texture_name, 'texelFormat': nodes[tex_node]['attr']['texelFormat'],
+            'wrapS': nodes[tex_node]['attr']['wrapS'], 'wrapT': nodes[tex_node]['attr']['wrapT'], 'wrapR': nodes[tex_node]['attr']['wrapR'],
             'minFilter': nodes[tex_node]['attr']['minFilter'], 'magFilter': nodes[tex_node]['attr']['magFilter']}
         return mat
     else:
@@ -274,12 +272,12 @@ def get_materials_for_meshes (f, nodes, meshes):
     return [get_material_info (f, nodes, x) for x in material_names]
 
 def dump_binary_data (f, nodes, base_dir):
-    binary_nodes = [i for i in range(len(nodes)) if nodes[i]['name'] == 'BINARYOBJECT']
+    binary_nodes = [i for i in range(len(nodes)) if nodes[i]['node_type'] == 'BINARYOBJECT']
     if len(binary_nodes) > 0:
         if not os.path.exists(base_dir + '/binary_files'):
             os.mkdir(base_dir + '/binary_files')
         for node_i in binary_nodes:
-            dat_nodes = [i for i in nodes[node_i]['children'] if nodes[i]['name'] == 'BINARYDATA']
+            dat_nodes = [i for i in nodes[node_i]['children'] if nodes[i]['node_type'] == 'BINARYDATA']
             if len(dat_nodes) > 0:
                 f.seek(nodes[dat_nodes[0]]['start'])
                 attr_size, = struct.unpack('>I', f.read(4))
@@ -316,15 +314,15 @@ def write_dds_header (attr_data):
     return header
 
 def dump_textures (f, nodes, base_dir):
-    texture_nodes = [i for i in range(len(nodes)) if nodes[i]['name'] == 'TEXTURE']
+    texture_nodes = [i for i in range(len(nodes)) if nodes[i]['node_type'] == 'TEXTURE']
     if len(texture_nodes) > 0:
         if not os.path.exists(base_dir + '/textures'):
             os.mkdir(base_dir + '/textures')
         for node_i in texture_nodes:
             attr_data = nodes[node_i]['attr']
-            meta_nodes = [i for i in nodes[node_i]['children'] if nodes[i]['name'] == 'TEXTUREIMAGEBLOCK']
+            meta_nodes = [i for i in nodes[node_i]['children'] if nodes[i]['node_type'] == 'TEXTUREIMAGEBLOCK']
             if len(meta_nodes) > 0:
-                dat_nodes = [i for i in nodes[meta_nodes[0]]['children'] if nodes[i]['name'] == 'TEXTUREIMAGEBLOCKDATA']
+                dat_nodes = [i for i in nodes[meta_nodes[0]]['children'] if nodes[i]['node_type'] == 'TEXTUREIMAGEBLOCKDATA']
                 if len(dat_nodes) > 0:
                     f.seek(nodes[dat_nodes[0]]['start'])
                     attr_size, = struct.unpack('>I', f.read(4))
@@ -369,7 +367,10 @@ def generate_gltf_materials(gltf_data, materials):
         material['pbrMetallicRoughness']= { 'baseColorTexture' : { 'index' : len(gltf_data['textures']), 'texCoord': 0 },\
             'metallicFactor' : 0.0, 'roughnessFactor' : 1.0 }
         #material['doubleSided'] = True
-        material['alphaMode'] = 'MASK'
+        if materials[i]['texelFormat'] in ['dxt3', 'dxt5']:
+            material['alphaMode'] = 'BLEND'
+        else:
+            material['alphaMode'] = 'MASK'
         gltf_data['samplers'].append(sampler)
         gltf_data['textures'].append(texture)
         gltf_data['materials'].append(material)
@@ -465,6 +466,8 @@ def convert_matrix_to_trs (matrix):
             t = 1 + r_mtx[0][0] + r_mtx[1][1] + r_mtx[2][2]
             q = numpy.array([r_mtx[1][2]-r_mtx[2][1], r_mtx[2][0]-r_mtx[0][2], r_mtx[0][1]-r_mtx[1][0], t])
     q *= 0.5 / math.sqrt(t) #xyzw
+    if numpy.any(numpy.isnan(q)): # Remove invalid quaternions with NaN (which result from invalid transformation matrices)
+        q = numpy.array([0.0, 0.0, 0.0, 1.0])
     return(matrix[12:15], q.tolist(), scale) #TRS
 
 def write_glTF(f, nodes, meshes, base_dir, write_glb = True):
