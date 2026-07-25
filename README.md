@@ -1,5 +1,5 @@
 # Atelier Rorona (PC) mesh export
-A script to get the mesh data out of the files from Atelier Rorona DX (PC).  The output is in .glb files and .fmt/.ib/.vb/.vgmap that are compatible with DarkStarSword Blender import plugin for 3DMigoto.
+A script to get the mesh data out of the files from Atelier Arland DX trilogy (PC).  The output is in .glb files and .fmt/.ib/.vb/.vgmap that are compatible with DarkStarSword Blender import plugin for 3DMigoto.  Has mostly been tested with Atelier Rorona DX, but has also been lightly tested with Atelier Totori DX and Atelier Meruru DX.  (Atelier Ayesha DX support is planned for later.)
 
 ## Credits:
 Thank you to ptasev, author of [Ego-PSSG-Editor](https://github.com/ptasev/Ego-PSSG-Editor/), for insights into the structure of the pssg format.  Also, I am as always very thankful for the dedicated reverse engineers at the Kiseki modding discord, for their brilliant work, and for sharing that work so freely.
